@@ -167,6 +167,85 @@
       box-shadow: 0 0 0 3px rgba(66, 133, 244, 0.1);
     }
 
+    /* Code availability status */
+    .code-status {
+      margin-top: 8px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      text-align: left;
+      line-height: 1.4;
+      animation: fadeIn 0.3s ease;
+    }
+
+    .code-status.checking {
+      background: #fff8e1;
+      color: #b26a00;
+      border: 1px solid #ffe0b2;
+    }
+
+    .code-status.available {
+      background: #e6f4ea;
+      color: #188038;
+      border: 1px solid #ceead6;
+    }
+
+    .code-status.taken {
+      background: #fce8e6;
+      color: #c5221f;
+      border: 1px solid #f6c8c3;
+    }
+
+    /* Code suggestion box (code sudah pernah terpakai) */
+    .code-suggestion {
+      display: none;
+      margin-top: 8px;
+      padding: 10px 12px;
+      border: 1.5px dashed var(--primary-color);
+      background: rgba(66, 133, 244, 0.06);
+      border-radius: 8px;
+      font-size: 12px;
+      animation: fadeIn 0.3s ease;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      text-align: left;
+    }
+
+    .code-suggestion .sugg-label {
+      color: var(--text-main);
+      font-weight: 500;
+      flex: 1 1 auto;
+    }
+
+    .code-suggestion .sugg-code {
+      font-family: 'Courier New', monospace;
+      font-weight: 700;
+      color: var(--primary-color);
+      letter-spacing: 1px;
+      background: #fff;
+      padding: 2px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--border-color);
+    }
+
+    .sugg-use-btn {
+      padding: 6px 14px;
+      border: none;
+      background: var(--primary-color);
+      color: #fff;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.2s ease;
+    }
+
+    .sugg-use-btn:hover {
+      background: var(--primary-hover);
+    }
+
     /* Drop Zone Area */
     .drop-zone {
       border: 2px dashed var(--border-color);
@@ -519,13 +598,23 @@
         <input type="checkbox" id="withCodeToggle">
         <label for="withCodeToggle">
           With Code
-          <span class="toggle-hint">Kunci file dengan code untuk download di tab Download</span>
+          <span class="toggle-hint">Kunci file dengan code pilihan Anda. Jika nonaktif, code acak dibuat otomatis (semua folder upload bernama code saja, di dalam folder "Received for upload")</span>
         </label>
       </div>
 
       <!-- Code Input (shown when toggle on) -->
       <div class="code-input-wrapper" id="codeInputWrapper" style="display:none;">
-        <input type="text" id="uploadCode" class="code-input" placeholder="Masukkan code/sandi bebas (cth: abc123)">
+        <input type="text" id="uploadCode" class="code-input" maxlength="80" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Masukkan code/sandi bebas (cth: abc123)">
+      </div>
+
+      <!-- Status ketersediaan code (dicek otomatis ke server) -->
+      <div class="code-status" id="codeStatus" style="display:none;"></div>
+
+      <!-- Saran code baru jika code sudah pernah terpakai -->
+      <div class="code-suggestion" id="codeSuggestion" style="display:none;">
+        <span class="sugg-label">Code sudah pernah terpakai. Saran code baru:</span>
+        <span class="sugg-code" id="suggestionValue">-</span>
+        <button type="button" class="sugg-use-btn" id="useSuggestionBtn">Gunakan</button>
       </div>
 
       <!-- Drop Zone -->
@@ -558,9 +647,9 @@
         <div class="status-text" id="statusText">Menunggu upload...</div>
       </div>
 
-      <!-- Code Display (after successful upload with code) -->
+      <!-- Code Display (after successful upload) -->
       <div class="code-display" id="codeDisplay">
-        <div class="code-label">Code Anda (klik untuk salin)</div>
+        <div class="code-label" id="codeDisplayLabel">Code Anda (klik untuk salin)</div>
         <div class="code-value" id="codeDisplayValue">-</div>
         <div class="code-copy-hint">Gunakan code ini di tab Download</div>
       </div>
@@ -571,11 +660,11 @@
     <!-- ============= DOWNLOAD TAB ============= -->
     <div class="tab-content" id="tab-download">
       <div class="download-info">
-        <p>Masukkan code yang Anda dapatkan saat upload. File akan otomatis terunduh — jika folder berisi 1 file, format tetap sama; jika lebih dari 1, akan di-zip otomatis.</p>
+        <p>Masukkan code yang Anda dapatkan saat upload (upload tanpa code juga mendapat code otomatis). File akan otomatis terunduh — jika folder berisi 1 file, format tetap sama; jika lebih dari 1, akan di-zip otomatis.</p>
       </div>
 
       <div class="code-input-wrapper">
-        <input type="text" id="downloadCode" class="code-input" placeholder="Masukkan code download">
+        <input type="text" id="downloadCode" class="code-input" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Masukkan code download">
       </div>
 
       <!-- Download Progress -->
@@ -600,7 +689,8 @@
   <script>
     // ====================== CONFIG ======================
     // GANTI URL INI DENGAN URL GOOGLE APPS SCRIPT WEB APP ANDA
-    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxqIoc_fxQHStbeDsirpGbGCaawrSyHvafmzHxjcn49cA6YuMUAAml9dhhgwQfiEAY/exec";
+    // (WAJIB versi deployment TERBARU, karena ada action baru "checkCode")
+    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzSIJazqIQuAONd8_CQi-CEBMKVWDqvbXHSQoBHI5aFuXNYvpSHJ9WO8qw9dOF5wvM/exec";
 
     // ====================== ELEMENTS ======================
     const dropZone = document.getElementById('dropZone');
@@ -618,6 +708,11 @@
     const uploadCode = document.getElementById('uploadCode');
     const codeDisplay = document.getElementById('codeDisplay');
     const codeDisplayValue = document.getElementById('codeDisplayValue');
+    const codeDisplayLabel = document.getElementById('codeDisplayLabel');
+    const codeStatus = document.getElementById('codeStatus');
+    const codeSuggestion = document.getElementById('codeSuggestion');
+    const suggestionValue = document.getElementById('suggestionValue');
+    const useSuggestionBtn = document.getElementById('useSuggestionBtn');
 
     const downloadCode = document.getElementById('downloadCode');
     const downloadBtn = document.getElementById('downloadBtn');
@@ -642,7 +737,11 @@
     // ====================== WITH CODE TOGGLE ======================
     withCodeToggle.addEventListener('change', () => {
       codeInputWrapper.style.display = withCodeToggle.checked ? 'block' : 'none';
-      if (!withCodeToggle.checked) uploadCode.value = '';
+      if (!withCodeToggle.checked) {
+        uploadCode.value = '';
+        hideCodeStatus();
+        hideSuggestion();
+      }
     });
 
     // ====================== DROP ZONE ======================
@@ -768,6 +867,121 @@
       });
     }
 
+    // ====================== CODE CHECK HELPERS (BARU) ======================
+    function isScriptConfigured() {
+      return !!SCRIPT_URL && SCRIPT_URL.indexOf('ganti_disini') === -1;
+    }
+
+    function sleep(ms) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    // Harus SAMA dengan sanitizeCode_ di Apps Script supaya pengecekan
+    // code di klien dan di server konsisten.
+    function sanitizeCode(code) {
+      return String(code || '')
+        .replace(/[\\\/:*?"<>|]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .substring(0, 80);
+    }
+
+    // Code acak untuk upload tanpa code (folder tetap bernama code saja)
+    function generateRandomCode(length = 6) {
+      const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+      let s = '';
+      for (let i = 0; i < length; i++) {
+        s += chars.charAt(Math.floor(Math.random() * chars.length));
+      }
+      return s;
+    }
+
+    // Tanya ke server: apakah code sudah pernah dipakai? + saran code baru
+    function checkCodeViaServer(code) {
+      const url = `${SCRIPT_URL}?action=checkCode&code=${encodeURIComponent(code)}`;
+      return jsonpRequest(url);
+    }
+
+    function showCodeStatus(type, text) {
+      codeStatus.textContent = text;
+      codeStatus.className = 'code-status ' + type;
+      codeStatus.style.display = 'block';
+    }
+
+    function hideCodeStatus() {
+      codeStatus.style.display = 'none';
+      codeStatus.textContent = '';
+    }
+
+    function showSuggestion(originalCode, suggestion) {
+      suggestionValue.textContent = suggestion || (originalCode + '_1');
+      codeSuggestion.style.display = 'flex';
+    }
+
+    function hideSuggestion() {
+      codeSuggestion.style.display = 'none';
+      suggestionValue.textContent = '-';
+    }
+
+    // ====================== LIVE CHECK CODE (saat mengetik) ======================
+    let liveCheckTimer = null;
+
+    uploadCode.addEventListener('input', () => {
+      clearTimeout(liveCheckTimer);
+      hideSuggestion();
+      const code = sanitizeCode(uploadCode.value);
+      if (!code || !isScriptConfigured()) {
+        hideCodeStatus();
+        return;
+      }
+      showCodeStatus('checking', 'Memeriksa code...');
+      liveCheckTimer = setTimeout(() => liveCheckCode(code), 600);
+    });
+
+    async function liveCheckCode(code) {
+      try {
+        const res = await checkCodeViaServer(code);
+        if (sanitizeCode(uploadCode.value) !== code) return; // input sudah berubah
+        if (res && res.status === 'ok') {
+          if (res.exists) {
+            showCodeStatus('taken', 'Code sudah pernah terpakai');
+            showSuggestion(code, res.suggestion);
+          } else {
+            showCodeStatus('available', 'Code tersedia — bisa dipakai');
+            hideSuggestion();
+          }
+        } else {
+          hideCodeStatus();
+        }
+      } catch (err) {
+        hideCodeStatus();
+      }
+    }
+
+    // Tombol "Gunakan" pada saran code baru
+    useSuggestionBtn.addEventListener('click', async () => {
+      const sugg = suggestionValue.textContent.trim();
+      if (!sugg) return;
+      uploadCode.value = sugg;
+      hideSuggestion();
+      if (!isScriptConfigured()) return;
+      showCodeStatus('checking', 'Memeriksa code saran...');
+      try {
+        const res = await checkCodeViaServer(sugg);
+        if (res && res.status === 'ok' && !res.exists) {
+          showCodeStatus('available', 'Code tersedia — silakan klik Upload');
+          showToast('Code diganti menjadi: ' + sugg, 'success');
+        } else if (res && res.status === 'ok' && res.exists) {
+          showCodeStatus('taken', 'Code sudah pernah terpakai');
+          showSuggestion(sugg, res.suggestion);
+        } else {
+          hideCodeStatus();
+        }
+      } catch (err) {
+        hideCodeStatus();
+      }
+    });
+
     // ====================== UPLOAD LOGIC ======================
     async function uploadFile() {
       if (selectedFiles.length === 0) {
@@ -776,7 +990,7 @@
       }
 
       const withCode = withCodeToggle.checked;
-      const code = uploadCode.value.trim();
+      let code = sanitizeCode(uploadCode.value);
 
       if (withCode && !code) {
         showToast("Masukkan code terlebih dahulu!", "error");
@@ -784,11 +998,64 @@
         return;
       }
 
+      if (!isScriptConfigured()) {
+        showToast("SCRIPT_URL belum diisi! Ganti dulu di bagian CONFIG.", "error", 4000);
+        return;
+      }
+
       uploadBtn.disabled = true;
-      uploadBtn.textContent = "Mengupload...";
-      statusText.textContent = "Membaca file...";
-      progressBar.style.width = '5%';
+      uploadBtn.textContent = "Memeriksa code...";
+      statusText.textContent = "Memeriksa code...";
+      progressBar.style.width = '4%';
       progressBar.style.backgroundColor = 'var(--primary-color)';
+
+      // ==========================================================
+      //  CEK CODE SUDAH PERNAH TERPAKAI (sebelum file dikirim)
+      // ==========================================================
+      if (withCode) {
+        let checkRes;
+        try {
+          checkRes = await checkCodeViaServer(code);
+        } catch (err) {
+          statusText.textContent = "Gagal memeriksa code.";
+          progressBar.style.width = '0%';
+          showToast("Gagal memeriksa code ke server. Periksa koneksi/SCRIPT_URL lalu coba lagi.", "error", 5000);
+          uploadBtn.disabled = false;
+          uploadBtn.textContent = "Upload File";
+          return;
+        }
+
+        if (checkRes && checkRes.status === 'ok' && checkRes.exists) {
+          // === NOTIFIKASI: code sudah pernah terpakai + saran code baru ===
+          const suggestion = (checkRes.suggestion || (code + '_1')).trim();
+          showCodeStatus('taken', 'Code sudah pernah terpakai');
+          showSuggestion(code, suggestion);
+          progressBar.style.width = '0%';
+          statusText.textContent = 'Code "' + code + '" sudah pernah terpakai';
+          showToast('Code "' + code + '" sudah pernah terpakai! Saran code baru: ' + suggestion, 'error', 6000);
+          uploadBtn.disabled = false;
+          uploadBtn.textContent = "Upload File";
+          return;
+        }
+        showCodeStatus('available', 'Code tersedia — mengupload...');
+      } else {
+        // Upload tanpa code → code acak otomatis (folder tetap hanya code)
+        statusText.textContent = "Menyiapkan code otomatis...";
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const candidate = generateRandomCode();
+          let available = true;
+          try {
+            const res = await checkCodeViaServer(candidate);
+            if (res && res.status === 'ok' && res.exists) available = false;
+          } catch (err) {
+            available = true; // server tidak terjangkau → pakai langsung
+          }
+          code = candidate;
+          if (available) break;
+        }
+      }
+
+      uploadBtn.textContent = "Mengupload...";
 
       try {
         // 1) Baca semua file sebagai base64
@@ -827,27 +1094,79 @@
           formData.append(`fileData_${i}`, fd.data);
         });
 
-        // no-cors: GAS tidak mengirim CORS header, jadi fire-and-forget.
-        // Request tetap sampai ke server walau response tidak bisa dibaca.
-        await fetch(SCRIPT_URL, {
-          method: "POST",
-          body: formData,
-          mode: "no-cors"
-        });
+        // no-cors: GAS tidak mengirim CORS header, jadi response POST tidak
+        // bisa dibaca browser (fire-and-forget). Karena itu, keberhasilan
+        // upload diverifikasi setelahnya lewat action "checkCode" (JSONP).
+        let creepPct = 60;
+        const creepTimer = setInterval(() => {
+          if (creepPct < 88) {
+            creepPct += 1;
+            progressBar.style.width = creepPct + '%';
+          }
+        }, 400);
 
+        let networkOk = true;
+        try {
+          await fetch(SCRIPT_URL, {
+            method: "POST",
+            body: formData,
+            mode: "no-cors"
+          });
+        } catch (netErr) {
+          networkOk = false;
+        }
+        clearInterval(creepTimer);
+
+        if (!networkOk) {
+          statusText.textContent = "Gagal upload (jaringan).";
+          progressBar.style.backgroundColor = 'var(--error-color)';
+          progressBar.style.width = '100%';
+          showToast("Terjadi kesalahan jaringan saat upload.", "error");
+          uploadBtn.disabled = false;
+          uploadBtn.textContent = "Coba Lagi";
+          return;
+        }
+
+        // 3) Verifikasi: folder dengan nama = code harus sudah ada di Drive
+        statusText.textContent = "Memverifikasi upload di server...";
+        progressBar.style.width = '90%';
+        await sleep(1500);
+
+        let uploaded = false;
+        try {
+          let r = await checkCodeViaServer(code);
+          uploaded = !!(r && r.status === 'ok' && r.exists);
+          if (!uploaded) {
+            await sleep(2500);
+            r = await checkCodeViaServer(code);
+            uploaded = !!(r && r.status === 'ok' && r.exists);
+          }
+        } catch (err) {
+          uploaded = false;
+        }
+
+        if (!uploaded) {
+          statusText.textContent = "Upload gagal — folder tidak terbentuk di server.";
+          progressBar.style.backgroundColor = 'var(--error-color)';
+          progressBar.style.width = '100%';
+          showToast("Upload gagal. Periksa kembali code/koneksi lalu coba lagi.", "error", 5000);
+          uploadBtn.disabled = false;
+          uploadBtn.textContent = "Coba Lagi";
+          return;
+        }
+
+        // === SUKSES ===
         progressBar.style.width = '100%';
+        progressBar.style.backgroundColor = 'var(--primary-color)';
         statusText.textContent = "Upload selesai!";
         showToast("Upload selesai!", "success");
 
-        // Tampilkan code jika with code
-        if (withCode) {
-          codeDisplayValue.textContent = code;
-          codeDisplay.style.display = 'block';
-          codeDisplayValue.addEventListener('click', () => {
-            navigator.clipboard?.writeText(code);
-            showToast("Code disalin!", "success", 1500);
-          }, { once: true });
-        }
+        // Tampilkan code (selalu — code dipakai untuk download)
+        codeDisplayLabel.textContent = withCode
+          ? 'Code Anda (klik untuk salin)'
+          : 'Code otomatis (klik untuk salin)';
+        codeDisplayValue.textContent = code;
+        codeDisplay.style.display = 'block';
 
         uploadBtn.textContent = "Selesai";
 
@@ -872,6 +1191,8 @@
       fileList.innerHTML = '';
       fileInfo.style.display = 'none';
       codeDisplay.style.display = 'none';
+      hideCodeStatus();
+      hideSuggestion();
       uploadBtn.disabled = true;
       uploadBtn.textContent = "Upload File";
       progressBar.style.backgroundColor = 'var(--primary-color)';
@@ -879,6 +1200,16 @@
     }
 
     uploadBtn.addEventListener('click', uploadFile);
+
+    // Klik code di kotak code → salin (dipasang sekali di awal)
+    codeDisplayValue.addEventListener('click', () => {
+      const val = codeDisplayValue.textContent.trim();
+      if (!val || val === '-') return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(val);
+      }
+      showToast("Code disalin!", "success", 1500);
+    });
 
     // Enter key pada code input → langsung upload
     uploadCode.addEventListener('keypress', (e) => {
@@ -894,6 +1225,11 @@
       if (!code) {
         showToast("Masukkan code terlebih dahulu!", "error");
         downloadCode.focus();
+        return;
+      }
+
+      if (!isScriptConfigured()) {
+        showToast("SCRIPT_URL belum diisi! Ganti dulu di bagian CONFIG.", "error", 4000);
         return;
       }
 
@@ -940,7 +1276,7 @@
               ? `${data.fileCount} files (ZIP)`
               : (data.fileSize ? formatBytes(data.fileSize) : '1 file');
 
-            // === Trigger download via HIDDEN IFRAME ===
+            // === Trigger download via HIDDEN ANCHOR ===
             // URL TIDAK muncul di address bar (tidak ada _blank),
             // TIDAK ditampilkan sebagai anchor yang bisa di-klik / di-copy,
             // dan langsung dibersihkan dari DOM setelah click.
