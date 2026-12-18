@@ -246,6 +246,27 @@
       background: var(--primary-hover);
     }
 
+    /* Link ganti mode code (otomatis / ketik sendiri) */
+    .own-code-row {
+      margin-top: 6px;
+      text-align: right;
+    }
+
+    .link-btn {
+      background: none;
+      border: none;
+      color: var(--primary-color);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: underline;
+      padding: 2px 4px;
+    }
+
+    .link-btn:hover {
+      color: var(--primary-hover);
+    }
+
     /* Drop Zone Area */
     .drop-zone {
       border: 2px dashed var(--border-color);
@@ -598,13 +619,16 @@
         <input type="checkbox" id="withCodeToggle">
         <label for="withCodeToggle">
           With Code
-          <span class="toggle-hint">Kunci file dengan code pilihan Anda. Jika nonaktif, code acak dibuat otomatis (semua folder upload bernama code saja, di dalam folder "Received for upload")</span>
+          <span class="toggle-hint">Code otomatis langsung terisi (kombinasi huruf + angka yang belum pernah dipakai) — masih bisa diganti dengan code sendiri. Setiap code hanya bisa didownload 1x</span>
         </label>
       </div>
 
-      <!-- Code Input (shown when toggle on) -->
+      <!-- Code Input (shown when toggle on; otomatis terisi code dari server) -->
       <div class="code-input-wrapper" id="codeInputWrapper" style="display:none;">
         <input type="text" id="uploadCode" class="code-input" maxlength="80" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Masukkan code/sandi bebas (cth: abc123)">
+        <div class="own-code-row">
+          <button type="button" class="link-btn" id="ownCodeBtn">Pakai code sendiri</button>
+        </div>
       </div>
 
       <!-- Status ketersediaan code (dicek otomatis ke server) -->
@@ -651,7 +675,7 @@
       <div class="code-display" id="codeDisplay">
         <div class="code-label" id="codeDisplayLabel">Code Anda (klik untuk salin)</div>
         <div class="code-value" id="codeDisplayValue">-</div>
-        <div class="code-copy-hint">Gunakan code ini di tab Download</div>
+        <div class="code-copy-hint">Gunakan code ini di tab Download (hanya bisa dipakai 1x)</div>
       </div>
 
       <button class="upload-btn" id="uploadBtn" disabled>Upload File</button>
@@ -661,6 +685,7 @@
     <div class="tab-content" id="tab-download">
       <div class="download-info">
         <p>Masukkan code yang Anda dapatkan saat upload (upload tanpa code juga mendapat code otomatis). File akan otomatis terunduh — jika folder berisi 1 file, format tetap sama; jika lebih dari 1, akan di-zip otomatis.</p>
+        <p><strong>Penting: setiap code hanya bisa didownload SEKALI.</strong> Setelah berhasil diunduh, code langsung kedaluwarsa dan tidak bisa dipakai lagi.</p>
       </div>
 
       <div class="code-input-wrapper">
@@ -690,7 +715,7 @@
     // ====================== CONFIG ======================
     // GANTI URL INI DENGAN URL GOOGLE APPS SCRIPT WEB APP ANDA
     // (WAJIB versi deployment TERBARU, karena ada action baru "checkCode")
-    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzSIJazqIQuAONd8_CQi-CEBMKVWDqvbXHSQoBHI5aFuXNYvpSHJ9WO8qw9dOF5wvM/exec";
+    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzmysCPuUSLW1aElpgpZ2JaRkC2jFvRpM_Y1_7TsV_syn9Zlc5YoWmu3xXwcRxswLY/exec";
 
     // ====================== ELEMENTS ======================
     const dropZone = document.getElementById('dropZone');
@@ -713,6 +738,7 @@
     const codeSuggestion = document.getElementById('codeSuggestion');
     const suggestionValue = document.getElementById('suggestionValue');
     const useSuggestionBtn = document.getElementById('useSuggestionBtn');
+    const ownCodeBtn = document.getElementById('ownCodeBtn');
 
     const downloadCode = document.getElementById('downloadCode');
     const downloadBtn = document.getElementById('downloadBtn');
@@ -723,6 +749,13 @@
     const downloadStatusText = document.getElementById('downloadStatusText');
 
     let selectedFiles = [];
+
+    // Sumber code di kolom input:
+    // 'auto' = diisi otomatis oleh server (belum pernah dipakai)
+    // 'own'  = diketik sendiri oleh user
+    let codeSource = 'own';
+    let autoFilledCode = '';
+    let suggestToken = 0;
 
     // ====================== TAB SWITCHING ======================
     document.querySelectorAll('.tab-btn').forEach(btn => {
@@ -735,12 +768,20 @@
     });
 
     // ====================== WITH CODE TOGGLE ======================
-    withCodeToggle.addEventListener('change', () => {
+    // Saat dicentang → langsung minta code otomatis (kombinasi huruf+angka,
+    // belum pernah dipakai) dari server dan isikan ke kolom input.
+    withCodeToggle.addEventListener('change', async () => {
       codeInputWrapper.style.display = withCodeToggle.checked ? 'block' : 'none';
-      if (!withCodeToggle.checked) {
+      if (withCodeToggle.checked) {
+        await fillSuggestedCode();
+      } else {
+        suggestToken++; // batalkan permintaan code yang masih berjalan
         uploadCode.value = '';
+        codeSource = 'own';
+        autoFilledCode = '';
         hideCodeStatus();
         hideSuggestion();
+        updateOwnCodeBtnLabel();
       }
     });
 
@@ -886,14 +927,24 @@
         .substring(0, 80);
     }
 
-    // Code acak untuk upload tanpa code (folder tetap bernama code saja)
+    // Code acak lokal = kombinasi huruf + angka (dijamin keduanya muncul).
+    // Dipakai sebagai fallback bila server tidak terjangkau.
     function generateRandomCode(length = 6) {
-      const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
-      let s = '';
-      for (let i = 0; i < length; i++) {
-        s += chars.charAt(Math.floor(Math.random() * chars.length));
+      const letters = 'abcdefghjkmnpqrstuvwxyz';
+      const digits = '23456789';
+      const half = Math.floor(length / 2);
+      const chars = [];
+      for (let i = 0; i < half; i++) {
+        chars.push(letters.charAt(Math.floor(Math.random() * letters.length)));
       }
-      return s;
+      for (let j = 0; j < length - half; j++) {
+        chars.push(digits.charAt(Math.floor(Math.random() * digits.length)));
+      }
+      for (let k = chars.length - 1; k > 0; k--) {
+        const r = Math.floor(Math.random() * (k + 1));
+        [chars[k], chars[r]] = [chars[r], chars[k]];
+      }
+      return chars.join('');
     }
 
     // Tanya ke server: apakah code sudah pernah dipakai? + saran code baru
@@ -923,12 +974,81 @@
       suggestionValue.textContent = '-';
     }
 
+    // ====================== CODE OTOMATIS (suggestCode) ======================
+    // Minta code otomatis dari server: kombinasi huruf + angka yang
+    // dijamin belum pernah dipakai (foldernya belum ada di Drive).
+    function suggestCodeViaServer() {
+      const url = `${SCRIPT_URL}?action=suggestCode`;
+      return jsonpRequest(url);
+    }
+
+    async function fillSuggestedCode() {
+      hideSuggestion();
+      const myToken = ++suggestToken;
+      if (!isScriptConfigured()) {
+        // Server belum diisi → isi code acak lokal saja
+        autoFilledCode = '';
+        uploadCode.value = generateRandomCode();
+        codeSource = 'own';
+        hideCodeStatus();
+        updateOwnCodeBtnLabel();
+        return;
+      }
+      showCodeStatus('checking', 'Membuat code otomatis...');
+      try {
+        const res = await suggestCodeViaServer();
+        if (myToken !== suggestToken) return; // sudah diganti lagi
+        if (res && res.status === 'ok' && res.code) {
+          autoFilledCode = res.code;
+          uploadCode.value = res.code;
+          codeSource = 'auto';
+          showCodeStatus('available', 'Code otomatis tersedia — bisa langsung upload');
+        } else {
+          throw new Error('Respon tidak valid');
+        }
+      } catch (err) {
+        if (myToken !== suggestToken) return;
+        autoFilledCode = '';
+        uploadCode.value = generateRandomCode();
+        codeSource = 'own';
+        showCodeStatus('checking', 'Code acak diisi — ketersediaan dicek saat upload');
+      }
+      if (myToken === suggestToken) updateOwnCodeBtnLabel();
+    }
+
+    function updateOwnCodeBtnLabel() {
+      ownCodeBtn.textContent = codeSource === 'auto' ? 'Pakai code sendiri' : 'Pakai code otomatis';
+    }
+
+    // Tombol ganti mode: code otomatis <-> code sendiri.
+    // Memilih code sendiri akan MENGHAPUS isi kolom input.
+    ownCodeBtn.addEventListener('click', async () => {
+      if (codeSource === 'auto') {
+        uploadCode.value = '';
+        codeSource = 'own';
+        autoFilledCode = '';
+        hideCodeStatus();
+        hideSuggestion();
+        updateOwnCodeBtnLabel();
+        uploadCode.focus();
+        showToast('Kolom dikosongkan — silakan ketik code pilihan Anda', 'success', 2500);
+      } else {
+        await fillSuggestedCode();
+      }
+    });
+
     // ====================== LIVE CHECK CODE (saat mengetik) ======================
     let liveCheckTimer = null;
 
     uploadCode.addEventListener('input', () => {
       clearTimeout(liveCheckTimer);
       hideSuggestion();
+      // User mengubah isi kolom secara manual → pindah ke mode code sendiri
+      if (codeSource === 'auto') {
+        codeSource = 'own';
+        autoFilledCode = '';
+        updateOwnCodeBtnLabel();
+      }
       const code = sanitizeCode(uploadCode.value);
       if (!code || !isScriptConfigured()) {
         hideCodeStatus();
@@ -964,6 +1084,9 @@
       if (!sugg) return;
       uploadCode.value = sugg;
       hideSuggestion();
+      codeSource = 'own';
+      autoFilledCode = '';
+      updateOwnCodeBtnLabel();
       if (!isScriptConfigured()) return;
       showCodeStatus('checking', 'Memeriksa code saran...');
       try {
@@ -1039,19 +1162,20 @@
         }
         showCodeStatus('available', 'Code tersedia — mengupload...');
       } else {
-        // Upload tanpa code → code acak otomatis (folder tetap hanya code)
+        // Upload tanpa code → minta code otomatis dari server
+        // (kombinasi huruf + angka yang pasti belum pernah dipakai)
         statusText.textContent = "Menyiapkan code otomatis...";
-        for (let attempt = 0; attempt < 5; attempt++) {
-          const candidate = generateRandomCode();
-          let available = true;
-          try {
-            const res = await checkCodeViaServer(candidate);
-            if (res && res.status === 'ok' && res.exists) available = false;
-          } catch (err) {
-            available = true; // server tidak terjangkau → pakai langsung
+        code = '';
+        try {
+          const res = await suggestCodeViaServer();
+          if (res && res.status === 'ok' && res.code) {
+            code = res.code;
           }
-          code = candidate;
-          if (available) break;
+        } catch (err) {
+          code = '';
+        }
+        if (!code) {
+          code = generateRandomCode(); // fallback bila server tidak terjangkau
         }
       }
 
@@ -1197,6 +1321,10 @@
       uploadBtn.textContent = "Upload File";
       progressBar.style.backgroundColor = 'var(--primary-color)';
       progressBar.style.width = '0%';
+      // Kalau toggle masih aktif, langsung siapkan code otomatis baru
+      if (withCodeToggle.checked) {
+        fillSuggestedCode();
+      }
     }
 
     uploadBtn.addEventListener('click', uploadFile);
@@ -1232,6 +1360,13 @@
         showToast("SCRIPT_URL belum diisi! Ganti dulu di bagian CONFIG.", "error", 4000);
         return;
       }
+
+      // Code hanya bisa didownload 1x — minta konfirmasi dulu
+      const sureOnce = confirm(
+        'PERHATIAN: code "' + code + '" hanya bisa didownload SEKALI.\n' +
+        'Setelah proses ini, code tidak bisa dipakai lagi.\n\nLanjutkan download?'
+      );
+      if (!sureOnce) return;
 
       // Bersihkan timer lama kalau ada
       if (downloadFakeTimer) { clearInterval(downloadFakeTimer); downloadFakeTimer = null; }
